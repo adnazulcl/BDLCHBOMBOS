@@ -96,10 +96,252 @@ function preset(c,k,w,h){
  }
 }
 // Modo automático: elige cómo acomodar la imagen según su proporción frente a la del cilindro desarrollado.
-function resolveFit(a,pic,w,h){
- if(!pic||a.fit!=='auto')return a.fit;
- const ratio=(pic.width/pic.height)/(w/h);
- return ratio<.67?'repeat':'cover'
+// Detectar diseños verticales automáticamente
+function portraitStrip(pic) {
+  return pic.height >= 2.5 * pic.width;
+}
+
+// Seleccionar el ajuste según las proporciones reales
+function resolveFit(a, pic, w, h) {
+  if (!pic || a.fit !== 'auto') return a.fit;
+
+  const aspect = portraitStrip(pic)
+    ? pic.height / pic.width
+    : pic.width / pic.height;
+
+  // Los diseños largos dan una sola vuelta
+  // Los diseños pequeños pueden repetirse
+  return aspect >= 4 || aspect / (w / h) >= 0.67
+    ? 'single'
+    : 'repeat';
+}
+
+// Aplicar el diseño alrededor del cilindro
+function drawCylinder(c, pic, a, w, h) {
+  const vertical = portraitStrip(pic);
+  const fit = resolveFit(a, pic, w, h);
+
+  const iw = vertical ? pic.height : pic.width;
+  const ih = vertical ? pic.width : pic.height;
+
+  const zoom = a.scale / 100;
+  const repeat = fit === 'repeat';
+
+  const copies = repeat
+    ? Math.min(
+        64,
+        Math.max(2, Math.round((w * ih) / (h * iw)))
+      )
+    : 1;
+
+  const step = w / copies;
+
+  const scale = (
+    fit === 'cover' || repeat
+      ? Math.max
+      : Math.min
+  )(step / iw, h / ih);
+
+  let pw = fit === 'wrap' ? step : iw * scale;
+  let ph = fit === 'wrap' ? h : ih * scale;
+
+  // Corregir orientación de diseños verticales
+  if (vertical) {
+    [pw, ph] = [ph, pw];
+  }
+
+  const rotation =
+    (a.angle - (vertical ? 90 : 0)) * Math.PI / 180;
+
+  // Desplazamiento circular continuo
+  const start = w * a.x / 100;
+
+  for (
+    let j = Math.floor(-start / step);
+    j < Math.ceil((w - start) / step);
+    j++
+  ) {
+    const x = start + j * step;
+    const x0 = Math.round(x);
+    const x1 = Math.round(x + step);
+
+    c.save();
+
+    c.beginPath();
+    c.rect(x0, 0, x1 - x0, h);
+    c.clip();
+
+    c.translate(
+      x + step / 2,
+      h * (0.5 + a.y / 100)
+    );
+
+    c.rotate(rotation);
+    c.scale(zoom, zoom);
+
+    c.imageSmoothingEnabled = true;
+    c.imageSmoothingQuality = 'high';
+
+    c.drawImage(
+      pic,
+      -pw / 2,
+      -ph / 2,
+      pw,
+      ph
+    );
+
+    // Extender los bordes junto a los aros
+    // manteniendo las proporciones del diseño
+    if (fit === 'single' && a.angle % 180 === 0) {
+      const side = vertical ? pw : ph;
+      const margin = (h - side) / 2;
+
+      if (margin > 0.1 && margin <= side * 0.2) {
+        for (const sign of [-1, 1]) {
+          c.save();
+
+          if (vertical) {
+            c.translate(sign * pw, 0);
+            c.scale(-1, 1);
+          } else {
+            c.translate(0, sign * ph);
+            c.scale(1, -1);
+          }
+
+          c.beginPath();
+
+          if (vertical) {
+            c.rect(
+              sign > 0 ? pw / 2 - margin : -pw / 2,
+              -ph / 2,
+              margin,
+              ph
+            );
+          } else {
+            c.rect(
+              -pw / 2,
+              sign > 0 ? ph / 2 - margin : -ph / 2,
+              pw,
+              margin
+            );
+          }
+
+          c.clip();
+
+          c.drawImage(
+            pic,
+            -pw / 2,
+            -ph / 2,
+            pw,
+            ph
+          );
+
+          c.restore();
+        }
+      }
+    }
+
+    c.restore();
+  }
+}
+
+// Generación de texturas para el modelo 3D
+function makeMap(k) {
+  const a = state.art[k];
+  const wrap = isWrap(k);
+
+  const map = maps[k] ??=
+    document.createElement('canvas');
+
+  const source = images.get(a.src);
+
+  // Resolución adaptativa hasta 8192 píxeles
+  const limit = renderer.maxTexture || 4096;
+
+  const required =
+    source &&
+    Math.max(source.width, source.height) > 4096
+      ? 8192
+      : 4096;
+
+  let w = wrap
+    ? Math.min(required, limit)
+    : 1536;
+
+  let h = wrap
+    ? Math.round(
+        w * 28 /
+        (Math.PI * (state.size === 24 ? 60 : 65))
+      )
+    : w;
+
+  if (!a.preset && !a.src) {
+    w = h = 4;
+  }
+
+  map.width = w;
+  map.height = h;
+
+  const c = map.getContext('2d');
+
+  c.globalAlpha = a.opacity / 100;
+  c.imageSmoothingEnabled = true;
+  c.imageSmoothingQuality = 'high';
+
+  const pic = source;
+
+  // Cilindro exterior e interior
+  if (pic && wrap) {
+    drawCylinder(c, pic, a, w, h);
+  }
+
+  // Parches independientes
+  else if (pic || a.preset) {
+    const f = pic
+      ? (
+          a.fit === 'cover'
+            ? Math.max
+            : Math.min
+        )(w / pic.width, h / pic.height)
+      : 1;
+
+    for (
+      let i = wrap ? -2 : 0;
+      i <= (wrap ? 2 : 0);
+      i++
+    ) {
+      c.save();
+
+      c.translate(
+        w * (0.5 + i + a.x / 100),
+        h * (0.5 + a.y / 100)
+      );
+
+      c.rotate(a.angle * Math.PI / 180);
+
+      c.scale(
+        a.scale / 100,
+        a.scale / 100
+      );
+
+      if (pic) {
+        c.drawImage(
+          pic,
+          -pic.width * f / 2,
+          -pic.height * f / 2,
+          pic.width * f,
+          pic.height * f
+        );
+      } else {
+        c.translate(-w / 2, -h / 2);
+        preset(c, k, w, h);
+      }
+
+      c.restore();
+    }
+  }
+
+  renderer.texture(k, map);
 }
 function makeMap(k){
  const a=state.art[k],wrap=isWrap(k),map=maps[k]??=document.createElement('canvas');
