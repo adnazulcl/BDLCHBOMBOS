@@ -99,11 +99,11 @@ function preset(c,k,w,h){
 function resolveFit(a,pic,w,h){
  if(!pic||a.fit!=='auto')return a.fit;
  const ratio=(pic.width/pic.height)/(w/h);
- return ratio<.75?'repeat':ratio>1.5?'contain':'wrap'
+ return ratio<.67?'repeat':'cover'
 }
 function makeMap(k){
  const a=state.art[k],wrap=isWrap(k),map=maps[k]??=document.createElement('canvas');
- let w=wrap?4096:1536,h=wrap?Math.round(w*28/(Math.PI*(state.size===24?60:65))):w;
+ let w=wrap?Math.min(8192,renderer.maxTexture):1536,h=wrap?Math.round(w*28/(Math.PI*(state.size===24?60:65))):w;
  if(!a.preset&&!a.src)w=h=4;
  map.width=w;map.height=h;
  const c=map.getContext('2d');c.globalAlpha=a.opacity/100;
@@ -111,7 +111,7 @@ function makeMap(k){
  if(a.preset||pic){
    const fit=wrap?resolveFit(a,pic,w,h):(a.fit==='cover'?'cover':'contain');
    let pw=w,ph=h,tiles=1;
-   if(pic&&fit==='repeat')tiles=Math.max(1,Math.round(w*pic.height/(h*pic.width)));
+   if(pic&&fit==='repeat')tiles=Math.max(2,Math.round(w*pic.height/(h*pic.width)));
    else if(pic&&fit!=='wrap'){
     const factor=(fit==='cover'?Math.max:Math.min)(w/pic.width,h/pic.height);
     pw=pic.width*factor;ph=pic.height*factor
@@ -119,7 +119,13 @@ function makeMap(k){
    const scale=a.scale/100;
    for(let i=wrap?-2:0;i<=(wrap?2:0);i++){
     c.save();c.translate(w*(.5+i+a.x/100),h*(.5+a.y/100));c.rotate(a.angle*Math.PI/180);c.scale(scale,scale);
-    if(pic){const tw=pw/tiles;for(let t=0;t<tiles;t++)c.drawImage(pic,-pw*.5+t*tw,-ph*.5,tw,ph)}
+    if(pic){
+      const tw=pw/tiles,f=Math.max(tw/pic.width,ph/pic.height),dw=pic.width*f,dh=pic.height*f;
+      for(let t=0;t<tiles;t++){
+       const cx=-pw*.5+(t+.5)*tw;c.save();c.beginPath();c.rect(cx-tw/2,-ph/2,tw,ph);c.clip();
+       c.drawImage(pic,cx-dw/2,-dh/2,dw,dh);c.restore()
+      }
+     }
     else {c.translate(-w/2,-h/2);preset(c,k,w,h)}
     c.restore()
    }
@@ -440,7 +446,7 @@ function pageChoice(doc){
  })
 }
 // Los originales se leen desde el dispositivo. Solo la vista previa pasa al historial.
-const previewPixels=2304*2304;
+const previewPixels=16*1024*1024;
 function previewScale(width,height,max){
  return Math.min(max/Math.max(width,height),Math.sqrt(previewPixels/(width*height)))
 }
@@ -525,7 +531,7 @@ async function upload(k,file){
   if(file.size>uploadLimit)throw Error('El archivo supera el límite de '+uploadMB+' MB.');
   if(!pdf&&!/^image\/(png|jpeg|webp)$/.test(file.type))throw Error('Usa un archivo PNG, JPG, WebP o PDF.');
   notice(pdf?'Abriendo PDF…':'Preparando tu diseño…',0);
-  const max=isWrap(k)?4096:2304;
+  const max=isWrap(k)?Math.min(8192,renderer.maxTexture):2304;
   const asset=pdf?await pdfArtwork(file,max):await imageArtwork(file,max);
   if(!asset){$('notice').hidden=true;return}
   const src=asset.src,pic=await readImage(src);
@@ -577,7 +583,7 @@ async function openProject(file){
    assign(b,a,'name',v=>typeof v==='string'&&v.length<=1024);
    assign(b,a,'src',v=>typeof v==='string'&&(!v||/^data:image\/(png|webp|jpeg);base64,[a-zA-Z0-9+/=]+$/.test(v)));
    if(b.src&&!incoming.has(b.src)){
-    const pic=await readImage(b.src);if(Math.max(pic.width,pic.height)>4096)throw Error();
+    const pic=await readImage(b.src);if(Math.max(pic.width,pic.height)>8192)throw Error();
     incoming.set(b.src,pic)
    }
   }
