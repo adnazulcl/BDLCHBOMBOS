@@ -22,7 +22,7 @@ const parts={hand:'Platillo de golpe',base:'Platillo base',support:'Base de made
 const colors={shell:'Cilindro exterior',lining:'Cilindro interior',rims:'Aros y soporte'};
 const palette={'Acero':'#bbc1c9','Azul rey':'#0942cd','Azul marino':'#071d5e','Rojo':'#ec162f','Blanco':'#fafcff','Negro':'#171a23','Gris':'#919eb1'};
 const isWrap=k=>k==='outer'||k==='inner';
-const blank=(preset=false)=>({preset,src:'',name:'',scale:100,x:0,y:0,angle:0,opacity:100,fit:'wrap'});
+const blank=(preset=false)=>({preset,src:'',name:'',scale:100,x:0,y:0,angle:0,opacity:100,fit:'auto'});
 function defaults(){
  return {size:24,colors:{shell:'#bbc1c9',lining:'#bbc1c9',rims:'#071d5e'},visible:Object.fromEntries(Object.keys(parts).map(k=>[k,true])),
  art:{outer:blank(),inner:blank(),left:blank(),right:blank()},linked:false,film:13,led:false,pulse:false,power:90,explode:false}
@@ -95,6 +95,12 @@ function preset(c,k,w,h){
   }
  }
 }
+// Modo automático: elige cómo acomodar la imagen según su proporción frente a la del cilindro desarrollado.
+function resolveFit(a,pic,w,h){
+ if(!pic||a.fit!=='auto')return a.fit;
+ const ratio=(pic.width/pic.height)/(w/h);
+ return ratio<.75?'repeat':ratio>1.5?'contain':'wrap'
+}
 function makeMap(k){
  const a=state.art[k],wrap=isWrap(k),map=maps[k]??=document.createElement('canvas');
  let w=wrap?4096:1536,h=wrap?Math.round(w*28/(Math.PI*(state.size===24?60:65))):w;
@@ -103,15 +109,17 @@ function makeMap(k){
  const c=map.getContext('2d');c.globalAlpha=a.opacity/100;
  const pic=images.get(a.src);
  if(a.preset||pic){
-   let pw=w,ph=h;
-   if(pic&&(!wrap||a.fit!=='wrap')){
-    const factor=(a.fit==='cover'?Math.max:Math.min)(w/pic.width,h/pic.height);
+   const fit=wrap?resolveFit(a,pic,w,h):(a.fit==='cover'?'cover':'contain');
+   let pw=w,ph=h,tiles=1;
+   if(pic&&fit==='repeat')tiles=Math.max(1,Math.round(w*pic.height/(h*pic.width)));
+   else if(pic&&fit!=='wrap'){
+    const factor=(fit==='cover'?Math.max:Math.min)(w/pic.width,h/pic.height);
     pw=pic.width*factor;ph=pic.height*factor
    }
    const scale=a.scale/100;
    for(let i=wrap?-2:0;i<=(wrap?2:0);i++){
     c.save();c.translate(w*(.5+i+a.x/100),h*(.5+a.y/100));c.rotate(a.angle*Math.PI/180);c.scale(scale,scale);
-    if(pic)c.drawImage(pic,-pw*.5,-ph*.5,pw,ph);
+    if(pic){const tw=pw/tiles;for(let t=0;t<tiles;t++)c.drawImage(pic,-pw*.5+t*tw,-ph*.5,tw,ph)}
     else {c.translate(-w/2,-h/2);preset(c,k,w,h)}
     c.restore()
    }
@@ -268,14 +276,14 @@ function thumbnail(k,large=false){
  const box=el('span',large?'preview':'thumb'),a=state.art[k];
  if(a.src||a.preset){
   const c=el('canvas');c.width=large?700:120;c.height=large?300:120;
-  const ctx=c.getContext('2d'),pic=images.get(a.src)||maps[k];
+  const ctx=c.getContext('2d'),pic=(large&&isWrap(k)?maps[k]:images.get(a.src))||maps[k];
   const scale=Math.min(c.width/pic.width,c.height/pic.height);
   if(!large&&a.preset&&isWrap(k)){
     ctx.fillStyle=state.colors.shell;ctx.fillRect(0,9,120,102);
     ctx.drawImage(pic,pic.width/16,0,pic.width/8,pic.height,0,9,120,102)
   }else{
     const w=pic.width*scale,h=pic.height*scale;
-    if(large&&a.preset&&isWrap(k)){ctx.fillStyle=state.colors.shell;ctx.fillRect(0,(300-h)/2,700,h)}
+    if(large&&isWrap(k)){ctx.fillStyle=state.colors[k==='inner'?'lining':'shell'];ctx.fillRect(0,(300-h)/2,700,h)}
     ctx.drawImage(pic,(c.width-w)/2,(c.height-h)/2,w,h)
   }
   box.append(c)
@@ -306,7 +314,8 @@ function showPanel(){
   if(edit){
    const k=edit,a=state.art[k],wrap=isWrap(k);
    const s=section('');
-   s.append(btn('Volver a diseños','ChevronLeft',()=>{edit=null;showPanel()},'back'),el('h3','sub',slots[k]),thumbnail(k,true));
+   let preview=thumbnail(k,true);
+   s.append(btn('Volver a diseños','ChevronLeft',()=>{edit=null;showPanel()},'back'),el('h3','sub',slots[k]),preview);
    const actions=el('div','row');
    actions.append(btn(a.src||a.preset?'Reemplazar':'Subir diseño','Upload',()=>pick(k),'primary'));
    if(a.src||a.preset)actions.append(btn('Quitar','Trash2',()=>{remember();state.art[k]=blank();paintMap(k);edit=null;showPanel()},'danger'));
@@ -318,13 +327,13 @@ function showPanel(){
     }));
     if(a.src){
      const modes=el('div','seg fit');
-     for(const [id,label] of (wrap?[['wrap','Envolver'],['contain','Ajustar'],['cover','Cubrir']]:[['contain','Ajustar'],['cover','Cubrir']])){
-      const b=btn(label,'',()=>{remember();a.fit=id;paintMap(k);showPanel()},'');active(b,(a.fit==='wrap'&&!wrap?'contain':a.fit)===id);modes.append(b)
+     for(const [id,label] of (wrap?[['auto','Auto'],['wrap','Envolver'],['repeat','Repetir'],['contain','Ajustar'],['cover','Cubrir']]:[['contain','Ajustar'],['cover','Cubrir']])){
+      const b=btn(label,'',()=>{remember();a.fit=id;paintMap(k);showPanel()},'');active(b,(!wrap&&(a.fit==='wrap'||a.fit==='auto')?'contain':a.fit)===id);modes.append(b)
      }
      s.append(modes)
     }
     for(const [id,title,min,max,unit] of [['scale','Escala',10,250,'%'],['x',wrap?'Desplazamiento circular':'Horizontal',-50,50,'%'],['y','Vertical',-50,50,'%'],['angle','Rotación',-180,180,'°'],['opacity','Opacidad',0,100,'%']]){
-     s.append(slider(title,min,max,a[id],unit,v=>{a[id]=v;paintMap(k)}))
+     s.append(slider(title,min,max,a[id],unit,v=>{a[id]=v;paintMap(k);const fresh=thumbnail(k,true);preview.replaceWith(fresh);preview=fresh}))
     }
     s.append(btn('Restablecer ajustes','RotateCcw',()=>{remember();state.art[k]={...blank(a.preset),src:a.src,name:a.name};paintMap(k);showPanel()},'rowbtn sub'))
    }
@@ -564,7 +573,7 @@ async function openProject(file){
    assign(b,a,'preset',bool);assign(b,a,'scale',num(10,250));assign(b,a,'opacity',num(0,100));
    for(const t of ['x','y'])assign(b,a,t,num(-50,50));
    assign(b,a,'angle',num(-180,180));
-   assign(b,a,'fit',v=>['wrap','contain','cover'].includes(v));
+   assign(b,a,'fit',v=>['auto','wrap','repeat','contain','cover'].includes(v));
    assign(b,a,'name',v=>typeof v==='string'&&v.length<=1024);
    assign(b,a,'src',v=>typeof v==='string'&&(!v||/^data:image\/(png|webp|jpeg);base64,[a-zA-Z0-9+/=]+$/.test(v)));
    if(b.src&&!incoming.has(b.src)){
