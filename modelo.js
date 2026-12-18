@@ -366,5 +366,5 @@ function drumRenderer(canvas){
    gl.depthMask(true);
    return {scale:focal/dist,y:(1-offset-cam.y)/2+(R+cy+3.6)*cos(b)*focal/dist/h,x:(1+cam.x)/2};
  }
- return {texture,build,render}
+ return {texture,build,render,maxTexture:gl.getParameter(gl.MAX_TEXTURE_SIZE)}
 }
